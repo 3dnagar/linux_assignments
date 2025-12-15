@@ -1,0 +1,152 @@
+#!/bin/bash
+
+CONFIG="$HOME/.ssh/config"
+mkdir -p "$HOME/.ssh"
+touch "$CONFIG"
+
+PORT="22"
+IDENTITYFILE=""
+
+usage() {
+  echo "Usage:"
+  echo "  List:    otssh ls [-d]"
+  echo "  Add:     otssh -a -n <name> -h <host> -u <user> [-p <port>] [-i <identityfile>]"
+  echo "  Update:  otssh -U -n <name> [-h <host>] [-u <user>] [-p <port>] [-i <identityfile>]"
+  echo "  Remove:  otssh rm <name>"
+  echo "  Connect: otssh <name>"
+  exit 1
+}
+
+list_blocks() {
+  detail="$1"
+  hosts=$(grep "^Host " "$CONFIG" | awk '{print $2}')
+  for name in $hosts; do
+    if [ "$detail" = "-d" ]; then
+      block=$(sed -n "/^Host ${name}$/,/^$/p" "$CONFIG")
+      hostname=$(echo "$block" | grep "HostName" | awk '{print $2}')
+      user=$(echo "$block" | grep -m1 "User " | awk '{print $2}')
+      port=$(echo "$block" | grep -m1 "Port " | awk '{print $2}')
+      idfile=$(echo "$block" | grep -m1 "IdentityFile" | awk '{print $2}')
+
+      cmd="ssh"
+      [ -n "$idfile" ] && cmd="$cmd -i $idfile"
+      [ -n "$port" ] && [ "$port" != "22" ] && cmd="$cmd -p $port"
+
+      if [ -n "$hostname" ]; then
+        target="$hostname"
+      else
+        target="$name"
+      fi
+
+      if [ -n "$user" ]; then
+        cmd="$cmd $user@$target"
+      else
+        cmd="$cmd $target"
+      fi
+
+      echo "$name: $cmd"
+    else
+      echo "$name"
+    fi
+  done
+}
+
+if [ "$1" = "ls" ]; then
+  [ -z "$2" ] && list_blocks && exit 0
+  [ "$2" = "-d" ] && list_blocks "-d" && exit 0
+  usage
+fi
+
+remove_block() {
+  name="$1"
+  sed -i "/^Host ${name}\$/,/^$/d" "$CONFIG"
+}
+
+if [ "$1" = "rm" ]; then
+  NAME="$2"
+  [ -z "$NAME" ] && usage
+  remove_block "$NAME"
+  echo "Removed SSH connection: $NAME"
+  exit 0
+fi
+
+if [ -n "$1" ]; then
+  case "$1" in
+    ls|rm) ;;
+    -* ) ;;
+    * )
+      NAME="$1"
+      BLOCK=$(sed -n "/^Host ${NAME}$/,/^$/p" "$CONFIG")
+
+      if [ -z "$BLOCK" ]; then
+        echo "[ERROR]: Server information is not available, please add server first"
+        exit 1
+      fi
+
+      HOSTNAME=$(echo "$BLOCK" | grep "HostName" | awk '{print $2}')
+      USER=$(echo "$BLOCK" | grep -m1 "User " | awk '{print $2}')
+      PORT_VAL=$(echo "$BLOCK" | grep -m1 "Port " | awk '{print $2}')
+      IDFILE=$(echo "$BLOCK" | grep -m1 "IdentityFile" | awk '{print $2}')
+      [ -z "$PORT_VAL" ] && PORT_VAL="22"
+
+      msg="Connecting to $NAME on $PORT_VAL port"
+      [ -n "$USER" ] && msg="$msg as $USER"
+      [ -n "$IDFILE" ] && msg="$msg via $IDFILE key"
+
+      echo "$msg"
+      exit 0
+      ;;
+  esac
+fi
+
+write_block() {
+  name="$1"
+  hostname="$2"
+  user="$3"
+  port="$4"
+  idfile="$5"
+  echo "Host $name" >> "$CONFIG"
+  echo "    HostName $hostname" >> "$CONFIG"
+  echo "    User $user" >> "$CONFIG"
+  echo "    Port $port" >> "$CONFIG"
+  [ -n "$idfile" ] && echo "    IdentityFile $idfile" >> "$CONFIG"
+  echo "" >> "$CONFIG"
+}
+
+ADD=false
+UPDATE=false
+
+while getopts ":aUn:h:u:p:i:" opt; do
+  case $opt in
+    a) ADD=true ;;
+    U) UPDATE=true ;;
+    n) NAME="$OPTARG" ;;
+    h) HOST="$OPTARG" ;;
+    u) USERNAME="$OPTARG" ;;
+    p) PORT="$OPTARG" ;;
+    i) IDENTITYFILE="$OPTARG" ;;
+    * ) usage ;;
+  esac
+done
+
+if $ADD; then
+  if grep -q "^Host ${NAME}\$" "$CONFIG"; then
+    echo "[ERROR]: Host '$NAME' already exists. Use -U to update or choose a different name."
+    exit 1
+  fi
+
+  write_block "$NAME" "$HOST" "$USERNAME" "$PORT" "$IDENTITYFILE"
+  [ -n "$IDENTITYFILE" ] && chmod 600 "$IDENTITYFILE" 2>/dev/null
+
+  echo "Added SSH connection: $NAME"
+  exit 0
+fi
+
+if $UPDATE; then
+  remove_block "$NAME"
+  write_block "$NAME" "$HOST" "$USERNAME" "$PORT" "$IDENTITYFILE"
+  echo "Updated SSH connection: $NAME"
+  exit 0
+fi
+
+usage
