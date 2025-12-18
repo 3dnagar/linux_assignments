@@ -206,9 +206,6 @@ cp /tmp/nagar /tmp/dir2/
 Explanation:
 Copies the file with the same name.
 
-Screenshot:
-![copy file](screenshots/copy-file.png)
-
 ---
 
 ## 15. Copy Again With a Different Name
